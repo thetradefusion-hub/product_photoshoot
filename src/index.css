@@ -1,40 +1,307 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,400&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,300&family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;0,700;1,300;1,400&display=swap');
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-serif: "Playfair Display", serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Cormorant Garamond", serif;
-  
-  --color-luxury-gold: #D4AF37;
-  --color-luxury-cream: #FDFCFB;
-  --color-luxury-ink: #1A1A1A;
-  --color-luxury-paper: #F5F2ED;
 
+  /* Core Pixora Palette (Vyapar Inspired) */
+  --color-pixora-primary:       #E31E24;
+  --color-pixora-primary-light: #FF4D4D;
+  --color-pixora-primary-dark:  #B3151A;
+  --color-pixora-secondary:     #2C3333;
+  --color-pixora-light:         #F8F9FA;
+  --color-pixora-dark:          #2C3333;
+  --color-pixora-dark-soft:     #4A5555;
+  --color-pixora-surface:       #FFFFFF;
+  --color-pixora-surface-light: #FDFDFD;
+  --color-pixora-deep:          #1A1F1F;
+  --color-pixora-accent:        #FFD200;
+
+  /* Animations */
   @keyframes spin-slow {
     from { transform: rotate(0deg); }
-    to { transform: rotate(360deg); }
+    to   { transform: rotate(360deg); }
   }
-  --animate-spin-slow: spin-slow 8s linear infinite;
+  @keyframes shimmer {
+    0%   { background-position: -200% center; }
+    100% { background-position: 200% center; }
+  }
+  @keyframes float {
+    0%, 100% { transform: translateY(0px) scale(1); }
+    50%       { transform: translateY(-18px) scale(1.03); }
+  }
+  @keyframes glow-pulse {
+    0%, 100% { opacity: 0.5; transform: scale(1); }
+    50%       { opacity: 0.85; transform: scale(1.08); }
+  }
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(24px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes border-spin {
+    from { --gradient-angle: 0deg; }
+    to   { --gradient-angle: 360deg; }
+  }
+  @keyframes sweep {
+    0%   { transform: translateX(-100%) skewX(-12deg); }
+    100% { transform: translateX(180%) skewX(-12deg); }
+  }
+  @keyframes orbit {
+    from { transform: rotate(0deg) translateX(28px) rotate(0deg); }
+    to   { transform: rotate(360deg) translateX(28px) rotate(-360deg); }
+  }
+
+  --animate-spin-slow: spin-slow 10s linear infinite;
+  --animate-shimmer:   shimmer 3s linear infinite;
+  --animate-float:     float 6s ease-in-out infinite;
+  --animate-glow:      glow-pulse 3s ease-in-out infinite;
+  --animate-fade-up:   fade-up 0.6s ease forwards;
+  --animate-sweep:     sweep 1.6s ease forwards;
+  --animate-orbit:     orbit 1.4s linear infinite;
 }
 
+/* ─── Base ─────────────────────────────────────── */
 @layer base {
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
   body {
-    @apply antialiased bg-luxury-cream text-luxury-ink;
-    background-image: 
-      radial-gradient(circle at 2px 2px, rgba(212, 175, 55, 0.05) 1px, transparent 0);
-    background-size: 40px 40px;
+    background-color: var(--color-pixora-light);
+    color: var(--color-pixora-dark);
+    font-family: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+    background-image:
+      radial-gradient(ellipse 80% 60% at 20% -10%, rgba(227, 30, 36, 0.05) 0%, transparent 60%),
+      radial-gradient(ellipse 60% 50% at 80% 110%, rgba(44, 51, 51, 0.03) 0%, transparent 55%),
+      radial-gradient(circle at 2px 2px, rgba(227, 30, 36, 0.02) 1px, transparent 0);
+    background-size: auto, auto, 48px 48px;
+  }
+
+  /* Premium scrollbar */
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: var(--color-pixora-surface); }
+  ::-webkit-scrollbar-thumb {
+    background: linear-gradient(to bottom, var(--color-pixora-primary), var(--color-pixora-primary-dark));
+    border-radius: 99px;
+  }
+
+  ::selection {
+    background: rgba(227, 30, 36, 0.1);
+    color: var(--color-pixora-dark);
   }
 }
 
-.luxury-card {
-  @apply bg-white border border-luxury-paper shadow-[0_4px_20px_rgba(0,0,0,0.03)] rounded-[32px] transition-all duration-500;
+/* ─── Utility Classes ───────────────────────────── */
+
+/* Pixora Corporate Text Gradient */
+.text-gradient-pixora {
+  background: linear-gradient(135deg, #E31E24 0%, #FF4D4D 50%, #B3151A 100%);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  animation: shimmer 4s linear infinite;
 }
 
-.luxury-card:hover {
-  @apply shadow-[0_20px_40px_rgba(212,175,55,0.08)] border-luxury-gold/20;
+.text-gradient-dark {
+  background: linear-gradient(120deg, var(--color-pixora-dark) 0%, var(--color-pixora-dark-soft) 40%, var(--color-pixora-dark) 100%);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* Glass morphism */
+.glass {
+  background: rgba(255,255,255,0.6);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(255,255,255,0.7);
+}
+
+.glass-dark {
+  background: rgba(44, 51, 51, 0.9);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(227, 30, 36, 0.15);
+}
+
+/* Pixora card */
+.pixora-card {
+  background: var(--color-pixora-surface);
+  border: 1px solid rgba(44, 51, 51, 0.08);
+  border-radius: 20px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.03);
+  transition: all 0.4s ease;
+}
+.pixora-card:hover {
+  box-shadow: 0 12px 32px rgba(44, 51, 51, 0.08);
+  border-color: rgba(227, 30, 36, 0.2);
+  transform: translateY(-2px);
+}
+
+/* Pixora Highlight card — elevated selection */
+.pixora-glow-card {
+  background: var(--color-pixora-surface);
+  border: 2px solid var(--color-pixora-primary);
+  border-radius: 20px;
+  box-shadow: 0 8px 24px rgba(227, 30, 36, 0.12);
+  transition: all 0.4s ease;
+}
+
+/* Shimmer button sweep */
+.btn-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.btn-shimmer::after {
+  content: '';
+  position: absolute;
+  top: -50%;
+  left: -60%;
+  width: 40%;
+  height: 200%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255,255,255,0.18),
+    transparent
+  );
+  transform: skewX(-12deg);
+}
+.btn-shimmer:hover::after {
+  animation: sweep 0.9s ease;
+}
+
+/* Gradient border ring */
+.gradient-border {
+  position: relative;
+  background: white;
+  border-radius: 28px;
+}
+.gradient-border::before {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  border-radius: 21px;
+  background: linear-gradient(135deg, #E31E24, #B3151A, #2C3333, #E31E24);
+  background-size: 300% 300%;
+  animation: shimmer 3s linear infinite;
+  z-index: -1;
+}
+
+/* Animated dashed upload border */
+@property --dash-offset {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+.upload-border {
+  position: relative;
+  border-radius: 28px;
+  overflow: hidden;
+}
+.upload-border::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 20px;
+  border: 2px dashed rgba(227, 30, 36, 0.25);
+  pointer-events: none;
+}
+.upload-border.drag-active::before {
+  border-color: var(--color-pixora-primary);
+  box-shadow: 0 0 0 3px rgba(227, 30, 36, 0.05) inset, 0 0 24px rgba(227, 30, 36, 0.1);
+}
+
+/* Mode tab indicator */
+.tab-indicator {
+  position: absolute;
+  inset: 4px 0;
+  border-radius: 50px;
+  background: var(--color-pixora-primary);
+  box-shadow: 0 4px 12px rgba(227, 30, 36, 0.2);
+  transition: transform 0.4s cubic-bezier(0.34,1.56,0.64,1), width 0.4s cubic-bezier(0.34,1.56,0.64,1);
+}
+
+/* Orbit loader */
+.orbit-loader {
+  position: relative;
+  width: 56px;
+  height: 56px;
+}
+.orbit-loader::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px;
+  background: var(--color-pixora-primary);
+  border-radius: 50%;
+  animation: orbit 1.2s linear infinite;
+}
+.orbit-loader::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px;
+  background: rgba(44, 51, 51, 0.5);
+  border-radius: 50%;
+  animation: orbit 1.8s linear infinite reverse;
+}
+
+/* Progress bar shimmer */
+.progress-shimmer {
+  background: linear-gradient(90deg, var(--color-pixora-primary) 0%, var(--color-pixora-secondary) 40%, var(--color-pixora-primary) 80%);
+  background-size: 200% 100%;
+  animation: shimmer 1.8s linear infinite;
+}
+
+/* Floating orb */
+.orb {
+  border-radius: 50%;
+  filter: blur(60px);
+  animation: glow-pulse 4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* Range input override */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 99px;
+  background: linear-gradient(to right, var(--color-pixora-primary) 0%, var(--color-pixora-primary) var(--range-pct, 0%), var(--color-pixora-surface) var(--range-pct, 0%));
+  outline: none;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-pixora-primary);
+  border: 3px solid #fff;
+  box-shadow: 0 2px 12px rgba(227, 30, 36, 0.2);
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+  box-shadow: 0 4px 20px rgba(227, 30, 36, 0.3);
 }
 
 .text-balance {
   text-wrap: balance;
 }
+

@@ -1,6 +1,53 @@
-import { GoogleGenAI, GenerateContentResponse } from "@google/genai";
+/// <reference types="vite/client" />
+import { GoogleGenAI } from "@google/genai";
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
+function getAiClient() {
+  const localKey = typeof window !== 'undefined' ? localStorage.getItem('gemini_api_key') : null;
+  const key = localKey || import.meta.env.VITE_GEMINI_API_KEY || process.env.GEMINI_API_KEY || "";
+  if (!key) {
+    throw new Error("Gemini API key is missing. Please provide one in the UI or .env.local file.");
+  }
+  return new GoogleGenAI({ apiKey: key });
+}
+
+// ─── Cloudinary Configuration ──────────────────────────────────────────────
+const CLOUDINARY_CLOUD_NAME = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || "dnruynb8a";
+const CLOUDINARY_API_KEY = import.meta.env.VITE_CLOUDINARY_API_KEY || "875785695974423";
+const CLOUDINARY_API_SECRET = import.meta.env.VITE_CLOUDINARY_API_SECRET || "o7iO_Rf62uIahzV0JCvDbxg1nIc";
+
+async function uploadToCloudinary(base64Image: string): Promise<string> {
+  try {
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const signatureString = `timestamp=${timestamp}${CLOUDINARY_API_SECRET}`;
+    
+    // Generate SHA-1
+    const msgBuffer = new TextEncoder().encode(signatureString);
+    const hashBuffer = await crypto.subtle.digest('SHA-1', msgBuffer);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    const signature = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+
+    const formData = new FormData();
+    formData.append("file", base64Image);
+    formData.append("api_key", CLOUDINARY_API_KEY);
+    formData.append("timestamp", timestamp);
+    formData.append("signature", signature);
+
+    const response = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`, {
+      method: "POST",
+      body: formData,
+    });
+
+    const data = await response.json();
+    if (data.secure_url) {
+      return data.secure_url;
+    }
+    console.warn("Cloudinary upload failed, falling back to base64. Response:", data);
+    return base64Image;
+  } catch (error) {
+    console.error("Cloudinary upload error:", error);
+    return base64Image;
+  }
+}
 
 export interface GeneratedImage {
   url: string;
@@ -17,9 +64,9 @@ export interface CategoryResult {
 }
 
 export interface GenerationResults {
-  bridal: CategoryResult;
-  fashion: CategoryResult;
-  luxury: CategoryResult;
+  studio: CategoryResult;
+  lifestyle: CategoryResult;
+  editorial: CategoryResult;
 }
 
 export interface SocialMediaContent {
@@ -28,118 +75,169 @@ export interface SocialMediaContent {
   description: string;
 }
 
+// ─── Product Intelligence ──────────────────────────────────────────────────
+
+/**
+ * Analyses an uploaded product image and returns a one-line description of
+ * the product type, so every subsequent prompt can be product-aware.
+ * Example outputs: "healthcare supplement bottle", "wireless earbuds",
+ * "premium timepiece", "skincare serum", "running sneakers"
+ */
+export async function detectProductType(
+  base64Image: string,
+  mimeType: string
+): Promise<string> {
+  try {
+    const ai = getAiClient();
+    const response = await ai.models.generateContent({
+      model: "gemini-2.0-flash",
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              data: base64Image.split(",")[1] || base64Image,
+              mimeType,
+            },
+          },
+          {
+            text: `Identify the product in this image in 3-6 words (e.g. "healthcare supplement bottle", "premium timepiece", "wireless earbuds", "skincare serum bottle", "running sneakers"). Be precise and concise. Return ONLY the product description, nothing else.`,
+          },
+        ],
+      },
+    });
+    const detected = (response.text || "").trim().replace(/^["']|["']$/g, "");
+    return detected || "product";
+  } catch {
+    return "product";
+  }
+}
+
+// ─── Social Media Content ──────────────────────────────────────────────────
+
 export async function generateSocialMediaContent(
   category: string,
   angle: string,
-  style: string
+  style: string,
+  productType?: string
 ): Promise<SocialMediaContent> {
+  const subject = productType || "product";
   try {
+    const ai = getAiClient();
     const response = await ai.models.generateContent({
-      model: 'gemini-3-flash-preview',
-      contents: `Generate a luxury social media post for a piece of jewellery.
-      Category: ${category}
-      Angle: ${angle}
-      Style: ${style}
+      model: "gemini-2.0-flash",
+      contents: `Generate a premium social media post for a ${subject} photoshoot.
+      Campaign Category: ${category}
+      Shot Style: ${angle}
+      Visual Style: ${style}
       
-      Provide the following in JSON format:
-      - caption: A compelling Instagram caption (luxury, elegant, emotional).
-      - hashtags: A list of 5-8 relevant luxury jewellery hashtags.
-      - description: A professional product description for a website.`,
+      Provide in JSON format:
+      - caption: A compelling Instagram caption (premium, aspirational, brand-voice tone, 2-3 sentences).
+      - hashtags: 6-8 relevant hashtags for this type of product.
+      - description: A professional product description for a website (2-3 sentences).`,
       config: {
         responseMimeType: "application/json",
-      }
+      },
     });
 
     const content = JSON.parse(response.text || "{}");
     return {
-      caption: content.caption || "Elegance redefined. Discover the timeless beauty of our latest collection.",
-      hashtags: content.hashtags || ["#luxuryjewellery", "#finejewelry", "#elegance", "#timeless", "#jewellerydesign"],
-      description: content.description || "A masterpiece of craftsmanship, this piece embodies luxury and sophistication."
+      caption: content.caption || `Crafted to perfection. Discover the ${subject} that redefines standards.`,
+      hashtags: content.hashtags || [`#${subject.replace(/\s/g, "")}`, "#premium", "#productphotography", "#brand"],
+      description: content.description || `A premium ${subject} designed for those who demand excellence and quality.`,
     };
   } catch (error) {
     console.error("Error generating social media content:", error);
     return {
-      caption: "Elegance redefined. Discover the timeless beauty of our latest collection.",
-      hashtags: ["#luxuryjewellery", "#finejewelry", "#elegance", "#timeless", "#jewellerydesign"],
-      description: "A masterpiece of craftsmanship, this piece embodies luxury and sophistication."
+      caption: `Crafted to perfection. Discover the ${subject} that redefines standards.`,
+      hashtags: [`#${subject.replace(/\s/g, "")}`, "#premium", "#productphotography", "#brand"],
+      description: `A premium ${subject} designed for those who demand excellence and quality.`,
     };
   }
 }
 
+// ─── Categories ────────────────────────────────────────────────────────────
+
+/**
+ * Three universal photoshoot styles that work for ANY product type.
+ * The actual AI prompt is dynamically built using the detected product type.
+ */
 export const CATEGORIES = [
   {
-    id: 'bridal',
-    name: 'Indian Bridal Look',
-    style: 'luxury Indian bridal photoshoot, warm lighting, traditional Indian attire, studio photography',
-    angles: ['full portrait shot', 'medium shot', 'close-up jewellery shot'],
-    description: 'Ethereal Indian bridal aesthetics with cinematic lighting and traditional opulence.'
+    id: "studio",
+    name: "Studio Showcase",
+    style: "clean white studio background, professional product photography, soft box lighting, sharp focus, high detail, isolated product",
+    angles: ["front hero shot", "45° angle shot", "top-down flat lay"],
+    description: "Crisp, clean studio photography that highlights every detail — works for any product category.",
   },
   {
-    id: 'fashion',
-    name: 'Modern Fashion Model',
-    style: 'fashion magazine photoshoot, clean studio background, professional lighting, luxury jewellery advertisement',
-    angles: ['full model shot', 'shoulder portrait', 'jewellery close-up'],
-    description: 'Sleek, contemporary fashion photography for the modern jewellery connoisseur.'
+    id: "lifestyle",
+    name: "Lifestyle Context",
+    style: "lifestyle product photography, real-world environment, natural lighting, aspirational setting, editorial quality",
+    angles: ["in-use contextual scene", "aspirational lifestyle setting", "close-up detail with ambient"],
+    description: "Product placed in its natural, aspirational environment to connect with your audience emotionally.",
   },
   {
-    id: 'luxury',
-    name: 'Minimal Luxury Product Shoot',
-    style: 'dark luxury background, premium brand photography, high detail jewellery reflections',
-    angles: ['product focus shot', 'side angle', 'macro jewellery detail'],
-    description: 'Minimalist product studies focusing on the raw beauty and craftsmanship of your pieces.'
-  }
+    id: "editorial",
+    name: "Creative Editorial",
+    style: "high-end editorial photography, magazine-worthy composition, dramatic lighting, Pixora brand aesthetic, bold creative direction",
+    angles: ["dramatic editorial hero", "artistic composition", "brand story shot"],
+    description: "Magazine-grade editorial photography with bold creative direction and premium Pixora brand feel.",
+  },
 ];
 
 export type AspectRatio = "1:1" | "3:4" | "4:3" | "9:16" | "16:9";
 
-export async function generateJewelleryPhotos(
-  base64Image: string, 
-  mimeType: string, 
+// ─── Campaign Generation ───────────────────────────────────────────────────
+
+export async function generateProductPhotos(
+  base64Image: string,
+  mimeType: string,
   aspectRatio: AspectRatio = "1:1",
-  selectedCategoryIds: string[] = ['bridal', 'fashion', 'luxury'],
+  selectedCategoryIds: string[] = ["studio", "lifestyle", "editorial"],
   imagesPerCategory: number = 3,
   onProgress?: (current: number, total: number, category: string, angle: string) => void,
-  logoBase64?: string
+  logoBase64?: string,
+  productType?: string
 ): Promise<GenerationResults> {
   const results: GenerationResults = {
-    bridal: { images: [] },
-    fashion: { images: [] },
-    luxury: { images: [] }
+    studio: { images: [] },
+    lifestyle: { images: [] },
+    editorial: { images: [] },
   };
 
-  const categoriesToProcess = CATEGORIES.filter(cat => selectedCategoryIds.includes(cat.id));
+  const subject = productType || "product";
+  const categoriesToProcess = CATEGORIES.filter((cat) => selectedCategoryIds.includes(cat.id));
   const totalImages = categoriesToProcess.length * imagesPerCategory;
   let currentCount = 0;
 
   for (const category of categoriesToProcess) {
-    const categoryResult = (results as any)[category.id];
-    
-    // Use only the requested number of angles/images
+    const categoryResult = (results as any)[category.id] as CategoryResult;
     const anglesToUse = category.angles.slice(0, imagesPerCategory);
-    
+
     for (const angle of anglesToUse) {
       currentCount++;
       if (onProgress) {
         onProgress(currentCount, totalImages, category.name, angle);
       }
-      
-      let prompt = `Luxury jewelry photoshoot, ultra realistic photography, professional lighting, model wearing elegant jewelry, fashion photography, high detail, studio lighting. 
-      Style: ${category.style}. 
-      Angle: ${angle}. 
-      The model should be wearing the jewelry provided in the image. 
-      Ensure the jewelry from the original image is clearly visible and integrated naturally into the scene. 
-      Aspect Ratio: ${aspectRatio}.`;
+
+      let prompt = `Professional product photography of a ${subject}.
+Style: ${category.style}.
+Shot type: ${angle}.
+The product must be EXACTLY as shown in the reference image — same shape, color, label, and design.
+Ultra-realistic, commercial-grade photography, professional lighting, high resolution.
+Do NOT add people unless the angle specifically calls for it.
+Aspect ratio: ${aspectRatio}.`;
 
       if (logoBase64) {
-        prompt += ` Also, naturally incorporate the brand logo provided in the second image. Place it subtly as a watermark in the bottom corner or elegantly on any product packaging visible in the scene. The logo should look like a natural part of the brand's identity.`;
+        prompt += ` Subtly incorporate the brand logo from the second image as a watermark in the bottom corner or on any packaging visible in the scene.`;
       }
 
       try {
         const parts: any[] = [
           {
             inlineData: {
-              data: base64Image.split(',')[1] || base64Image,
-              mimeType: mimeType,
+              data: base64Image.split(",")[1] || base64Image,
+              mimeType,
             },
           },
         ];
@@ -147,29 +245,31 @@ export async function generateJewelleryPhotos(
         if (logoBase64) {
           parts.push({
             inlineData: {
-              data: logoBase64.split(',')[1] || logoBase64,
-              mimeType: "image/png", // Assume PNG for logos
+              data: logoBase64.split(",")[1] || logoBase64,
+              mimeType: "image/png",
             },
           });
         }
 
         parts.push({ text: prompt });
 
-        // Generate image
+        const ai = getAiClient();
         const imageResponse = await ai.models.generateContent({
-          model: 'gemini-2.5-flash-image',
+          model: "gemini-2.5-flash-image",
           contents: { parts },
           config: {
             imageConfig: {
-              aspectRatio: aspectRatio,
-            }
-          }
+              aspectRatio,
+            },
+          },
         });
 
-        let imageUrl = '';
+        let imageUrl = "";
         for (const part of imageResponse.candidates?.[0]?.content?.parts || []) {
           if (part.inlineData) {
-            imageUrl = `data:image/png;base64,${part.inlineData.data}`;
+            const rawBase64 = `data:image/png;base64,${part.inlineData.data}`;
+            if (onProgress) onProgress(currentCount, totalImages, category.name, "Saving to Cloudinary…");
+            imageUrl = await uploadToCloudinary(rawBase64);
             break;
           }
         }
@@ -178,7 +278,7 @@ export async function generateJewelleryPhotos(
           categoryResult.images.push({
             url: imageUrl,
             category: category.name,
-            angle: angle
+            angle,
           });
         } else {
           console.warn(`No image data returned for ${category.id} - ${angle}`);
@@ -199,37 +299,38 @@ export async function generateJewelleryPhotos(
   return results;
 }
 
-export async function virtualTryOn(
-  jewelleryBase64: string,
-  personBase64: string,
-  mimeType: string,
-  onProgress?: (current: number, total: number, stage: string) => void,
-  logoBase64?: string
-): Promise<GeneratedImage> {
-  if (onProgress) onProgress(0, 1, "Analyzing features...");
+// ─── Custom Prompt Generation ──────────────────────────────────────────────
 
-  let prompt = `Virtual jewellery try-on. 
-  Take the jewellery from the first image and realistically place it on the person in the second image. 
-  Ensure the jewellery is scaled correctly, follows the contours of the person's body (e.g., neck for necklaces, ears for earrings), and matches the lighting of the person's photo. 
-  The result should look like a real photograph of the person wearing that specific jewellery. 
-  High detail, professional retouching, seamless integration.`;
+export async function generateCustomPhoto(
+  base64Image: string,
+  mimeType: string,
+  customPrompt: string,
+  aspectRatio: string,
+  onProgress?: (stage: string) => void,
+  logoBase64?: string,
+  productType?: string
+): Promise<CategoryResult> {
+  const subject = productType || "product";
+  const categoryResult: CategoryResult = { images: [] };
+
+  if (onProgress) onProgress("Drafting Vision…");
+
+  let prompt = `Professional product photography of a ${subject}.
+User's creative direction: "${customPrompt}"
+The product must be EXACTLY as shown in the reference image — same shape, color, label, and design.
+Ensure high realism, professional lighting, and perfect integration of the product into the scene.
+Aspect ratio: ${aspectRatio}.`;
 
   if (logoBase64) {
-    prompt += ` Include the brand logo from the third image as a subtle, elegant watermark in the bottom right corner of the final image.`;
+    prompt += ` Subtly incorporate the brand logo from the second image in the scene or bottom corner.`;
   }
 
   try {
     const parts: any[] = [
       {
         inlineData: {
-          data: jewelleryBase64.split(',')[1] || jewelleryBase64,
-          mimeType: mimeType,
-        },
-      },
-      {
-        inlineData: {
-          data: personBase64.split(',')[1] || personBase64,
-          mimeType: mimeType,
+          data: base64Image.split(",")[1] || base64Image,
+          mimeType,
         },
       },
     ];
@@ -237,7 +338,7 @@ export async function virtualTryOn(
     if (logoBase64) {
       parts.push({
         inlineData: {
-          data: logoBase64.split(',')[1] || logoBase64,
+          data: logoBase64.split(",")[1] || logoBase64,
           mimeType: "image/png",
         },
       });
@@ -245,33 +346,132 @@ export async function virtualTryOn(
 
     parts.push({ text: prompt });
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash-image',
+    if (onProgress) onProgress("Running AI Engine…");
+
+    const ai = getAiClient();
+    const imageResponse = await ai.models.generateContent({
+      model: "gemini-2.5-flash-image",
       contents: { parts },
+      config: { imageConfig: { aspectRatio } },
     });
 
-    if (onProgress) onProgress(1, 1, "Finalizing...");
-
-    let imageUrl = '';
-    for (const part of response.candidates?.[0]?.content?.parts || []) {
+    let imageUrl = "";
+    for (const part of imageResponse.candidates?.[0]?.content?.parts || []) {
       if (part.inlineData) {
-        imageUrl = `data:image/png;base64,${part.inlineData.data}`;
+        const rawBase64 = `data:image/png;base64,${part.inlineData.data}`;
+        if (onProgress) onProgress("Saving to Cloudinary…");
+        imageUrl = await uploadToCloudinary(rawBase64);
         break;
       }
     }
 
-    if (!imageUrl) throw new Error("AI failed to generate the try-on image.");
+    if (imageUrl) {
+      categoryResult.images.push({
+        url: imageUrl,
+        category: "Custom Vision",
+        angle: "Bespoke",
+      });
+    } else {
+      categoryResult.error = "No image data returned from AI.";
+    }
+  } catch (error: any) {
+    console.error("Custom Prompt Error:", error);
+    categoryResult.error = error.message || "Failed to generate custom image.";
+  }
+
+  return categoryResult;
+}
+
+// ─── Keep old function alias for backwards compatibility ───────────────────
+export const generateJewelleryPhotos = generateProductPhotos;
+
+// ─── Virtual Try-On / Product Placement ───────────────────────────────────
+
+export async function virtualTryOn(
+  productBase64: string,
+  personBase64: string,
+  mimeType: string,
+  onProgress?: (current: number, total: number, stage: string) => void,
+  logoBase64?: string,
+  productType?: string
+): Promise<GeneratedImage> {
+  if (onProgress) onProgress(0, 1, "Analysing product & person…");
+
+  const subject = productType || "product";
+
+  let prompt = `Product try-on / placement scene.
+The product in the first image is a ${subject}.
+Intelligently determine if this is a wearable item (jewellery, watch, clothing, glasses, shoes, etc.) or a handheld / lifestyle item (bottle, gadget, bag, etc.).
+
+If WEARABLE: realistically place it on the appropriate body part of the person in the second image (neck for necklaces, wrist for watches, ears for earrings, etc.). Scale correctly, match body contours and lighting.
+
+If HANDHELD / LIFESTYLE: place the product naturally in the person's hand or beside them in the scene, as if they are about to use or showcase it. Match the lighting and environment seamlessly.
+
+The result must look like a real professional photograph. High detail, professional post-processing, seamless integration. Preserve the person's likeness exactly.`;
+
+  if (logoBase64) {
+    prompt += ` Add the brand logo from the third image as a subtle watermark in the bottom-right corner.`;
+  }
+
+  try {
+    const parts: any[] = [
+      {
+        inlineData: {
+          data: productBase64.split(",")[1] || productBase64,
+          mimeType,
+        },
+      },
+      {
+        inlineData: {
+          data: personBase64.split(",")[1] || personBase64,
+          mimeType,
+        },
+      },
+    ];
+
+    if (logoBase64) {
+      parts.push({
+        inlineData: {
+          data: logoBase64.split(",")[1] || logoBase64,
+          mimeType: "image/png",
+        },
+      });
+    }
+
+    parts.push({ text: prompt });
+
+    const ai = getAiClient();
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash-image",
+      contents: { parts },
+    });
+
+    if (onProgress) onProgress(1, 1, "Finalising…");
+
+    let imageUrl = "";
+    for (const part of response.candidates?.[0]?.content?.parts || []) {
+      if (part.inlineData) {
+        if (onProgress) onProgress(1, 1, "Saving to Cloudinary…");
+        const rawBase64 = `data:image/png;base64,${part.inlineData.data}`;
+        imageUrl = await uploadToCloudinary(rawBase64);
+        break;
+      }
+    }
+
+    if (!imageUrl) throw new Error("AI failed to generate the placement image.");
 
     return {
       url: imageUrl,
-      category: "Virtual Try-On",
-      angle: "Personalized Fit"
+      category: "Product Placement",
+      angle: "Contextual Fit",
     };
   } catch (error: any) {
-    console.error("Virtual Try-On Error:", error);
+    console.error("Product Placement Error:", error);
     throw error;
   }
 }
+
+// ─── 360° Spin ────────────────────────────────────────────────────────────
 
 export interface SpinResult {
   images: string[];
@@ -284,22 +484,24 @@ export async function generate360SpinImages(
   base64Image: string,
   mimeType: string,
   onProgress?: (current: number, total: number) => void,
-  logoBase64?: string
+  logoBase64?: string,
+  productType?: string
 ): Promise<SpinResult> {
+  const subject = productType || "product";
   const totalAngles = 12;
   const angles = [
-    "front view",
-    "30 degree right view",
-    "60 degree right view",
-    "90 degree right side view",
-    "120 degree back-right view",
-    "150 degree back-right view",
-    "180 degree back view",
-    "210 degree back-left view",
-    "240 degree back-left view",
-    "270 degree left side view",
-    "300 degree front-left view",
-    "330 degree front-left view"
+    "front view, 0 degrees",
+    "30 degrees to the right",
+    "60 degrees to the right",
+    "90 degrees right side view",
+    "120 degrees back-right",
+    "150 degrees back-right",
+    "180 degrees back view",
+    "210 degrees back-left",
+    "240 degrees back-left",
+    "270 degrees left side view",
+    "300 degrees front-left",
+    "330 degrees front-left",
   ];
 
   const generatedImages: string[] = [];
@@ -307,21 +509,22 @@ export async function generate360SpinImages(
   for (let i = 0; i < angles.length; i++) {
     if (onProgress) onProgress(i + 1, totalAngles);
 
-    let prompt = `Luxury jewelry product photography. A single piece of jewelry isolated on a clean, minimal white studio background. 
-    Angle: ${angles[i]}. 
-    The jewelry should be exactly the same as provided in the first image. 
-    High detail, professional lighting, sharp focus, macro photography.`;
+    let prompt = `Professional 360° product photography of a ${subject}.
+Angle: ${angles[i]}.
+The product must be IDENTICAL to the reference image — exact shape, color, labels, materials.
+Clean white or dark gradient studio background, professional multi-point lighting, sharp focus, high detail.
+Keep consistent lighting and scale across all angles.`;
 
     if (logoBase64) {
-      prompt += ` Include the brand logo from the second image as a subtle watermark in the bottom corner.`;
+      prompt += ` Include a subtle brand logo watermark from the second image in the bottom corner.`;
     }
 
     try {
       const parts: any[] = [
         {
           inlineData: {
-            data: base64Image.split(',')[1] || base64Image,
-            mimeType: mimeType,
+            data: base64Image.split(",")[1] || base64Image,
+            mimeType,
           },
         },
       ];
@@ -329,7 +532,7 @@ export async function generate360SpinImages(
       if (logoBase64) {
         parts.push({
           inlineData: {
-            data: logoBase64.split(',')[1] || logoBase64,
+            data: logoBase64.split(",")[1] || logoBase64,
             mimeType: "image/png",
           },
         });
@@ -337,15 +540,18 @@ export async function generate360SpinImages(
 
       parts.push({ text: prompt });
 
+      const ai = getAiClient();
       const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash-image',
+        model: "gemini-2.5-flash-image",
         contents: { parts },
       });
 
-      let imageUrl = '';
+      let imageUrl = "";
       for (const part of response.candidates?.[0]?.content?.parts || []) {
         if (part.inlineData) {
-          imageUrl = `data:image/png;base64,${part.inlineData.data}`;
+          const rawBase64 = `data:image/png;base64,${part.inlineData.data}`;
+          if (onProgress) onProgress(i + 1, totalAngles); // Visual tick for saving
+          imageUrl = await uploadToCloudinary(rawBase64);
           break;
         }
       }
@@ -362,10 +568,10 @@ export async function generate360SpinImages(
     throw new Error("Failed to generate any 360° spin images. Please try again.");
   }
 
-  return {
-    images: generatedImages,
-  };
+  return { images: generatedImages };
 }
+
+// ─── Cinematic Video ──────────────────────────────────────────────────────
 
 export interface GeneratedVideo {
   url: string;
@@ -379,79 +585,63 @@ export async function generateCinematicVideo(
   base64Image: string,
   mimeType: string,
   onProgress?: (stage: string) => void,
-  logoBase64?: string
+  logoBase64?: string,
+  productType?: string
 ): Promise<GeneratedVideo> {
-  if (onProgress) onProgress("Initializing Cinematic Engine...");
+  if (onProgress) onProgress("Initialising Cinematic Engine…");
 
-  let prompt = "A cinematic luxury jewelry advertisement. The jewelry from the image is showcased with elegant camera movements, soft lighting, and high-end aesthetic. 4k resolution, professional color grading, slow motion.";
+  const subject = productType || "product";
+
+  let prompt = `A cinematic premium product advertisement video for a ${subject}.
+The product from the image is the hero of the video.
+Elegant camera movements, professional lighting, high-end aesthetic.
+4K resolution, premium colour grading, slow motion reveals, Pixora brand feel.
+The video should feel like a global brand TV commercial.`;
 
   if (logoBase64) {
-    prompt += " The brand logo should be naturally integrated, perhaps appearing as a subtle watermark or elegantly displayed on a luxury gift box in the scene.";
+    prompt += " Brand logo appears subtly as an end-card watermark.";
   }
 
-  // Create a fresh instance right before the call as per VEO guidelines
-  const apiKey = process.env.GEMINI_API_KEY || "";
+  const localKey = typeof window !== 'undefined' ? localStorage.getItem('gemini_api_key') : null;
+  const apiKey = localKey || import.meta.env.VITE_GEMINI_API_KEY || process.env.GEMINI_API_KEY || "";
+  
+  if (!apiKey) {
+    throw new Error("Gemini API key is missing for video generation.");
+  }
+
   const veoAi = new GoogleGenAI({ apiKey });
 
   try {
-    const referenceImages: any[] = [
-      {
-        image: {
-          imageBytes: base64Image.split(',')[1] || base64Image,
-          mimeType: mimeType,
-        },
-        referenceType: "ASSET",
-      }
-    ];
+    if (onProgress) onProgress("Generating Cinematic Sequence (this may take 1–2 minutes)…");
 
-    if (logoBase64) {
-      referenceImages.push({
-        image: {
-          imageBytes: logoBase64.split(',')[1] || logoBase64,
-          mimeType: "image/png",
-        },
-        referenceType: "ASSET",
-      });
-    }
-
-    // Generate video
     const operationResult = await veoAi.models.generateVideos({
-      model: 'veo-3.1-fast-generate-preview',
-      prompt: prompt,
+      model: "veo-3.1-fast-generate-preview",
+      prompt,
       image: {
-        imageBytes: base64Image.split(',')[1] || base64Image,
-        mimeType: mimeType,
+        imageBytes: base64Image.split(",")[1] || base64Image,
+        mimeType,
       },
       config: {
         numberOfVideos: 1,
-        resolution: '1080p',
-        aspectRatio: '16:9',
-        // Note: referenceImages is not directly in generateVideos config for all models, 
-        // but we can pass the logo as a starting image or just rely on the prompt if the model supports it.
-        // For now, we'll stick to the prompt for the logo in Video mode as referenceImages has specific constraints.
-      }
+        resolution: "1080p",
+        aspectRatio: "16:9",
+      },
     });
 
     let operation = operationResult;
 
-    if (onProgress) onProgress("Generating Cinematic Sequence (this may take 1-2 minutes)...");
-
-    // Poll for completion
     while (!operation.done) {
-      await new Promise(resolve => setTimeout(resolve, 10000));
-      if (onProgress) onProgress("Refining Visuals & Motion...");
-      operation = await veoAi.operations.getVideosOperation({ operation: operation });
+      await new Promise((resolve) => setTimeout(resolve, 10000));
+      if (onProgress) onProgress("Refining Visuals & Motion…");
+      operation = await veoAi.operations.getVideosOperation({ operation });
     }
 
     const downloadLink = operation.response?.generatedVideos?.[0]?.video?.uri;
-    if (!downloadLink) throw new Error("Video generation failed - no download link received.");
+    if (!downloadLink) throw new Error("Video generation failed — no download link received.");
 
-    // Fetch the video with the latest API key header
     const response = await fetch(downloadLink, {
-      method: 'GET',
-      headers: {
-        'x-goog-api-key': apiKey,
-      },
+      method: "GET",
+      headers: { "x-goog-api-key": apiKey },
     });
 
     if (!response.ok) throw new Error("Failed to download generated video.");
@@ -459,10 +649,7 @@ export async function generateCinematicVideo(
     const blob = await response.blob();
     const videoUrl = URL.createObjectURL(blob);
 
-    return {
-      url: videoUrl,
-      prompt: prompt
-    };
+    return { url: videoUrl, prompt };
   } catch (error: any) {
     console.error("Video Generation Error:", error);
     throw error;
